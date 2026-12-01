@@ -1,0 +1,7 @@
+# Conservative service stack for Python 3.11. This environment is independent
+# from qwen35 so that the retriever can retain NumPy 1.x compatibility.
+fastapi==0.115.6
+pydantic==2.10.4
+ray[default]==2.40.0
+requests==2.32.3
+uvicorn==0.34.0

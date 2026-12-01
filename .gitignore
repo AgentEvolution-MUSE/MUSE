@@ -1,0 +1,31 @@
+!env_service/
+.history/
+.vscode/
+**/__pycache__
+*.pyc
+DebugEvalRecord/
+DebugEvalRecord*/
+model_backup
+swan*
+wandb*
+stderr*
+stdout*
+
+# Local models, run artifacts and credentials
+models/
+outputs/
+DebugLogs/
+RunningLogs/
+.env
+.env.*
+!.env.example
+
+# Environment installation artifacts (source and setup scripts remain tracked).
+env_service/environments/**/gorilla/
+env_service/environments/**/bfcl_eval/
+env_service/environments/**/bfcl_data/
+env_service/environments/appworld/data/
+env_service/environments/appworld/experiments/
+data/
+
+/tests/

@@ -1,0 +1,715 @@
+# Supplementary 10% oracle profile outside the reported paper tables.
+# Supplementary 10% oracle profile outside the reported paper tables.
+# Shared hardware target: H200. Set MUSE_MODEL_ROOT and MUSE_OUTPUT_ROOT for this installation.
+# AppWorld service startup, concurrency and interaction limits.
+env:
+  # Local AppWorld service port, which must be distinct across concurrent experiments.
+  port: 8121
+  # Environment adapter and default launcher name, set to appworld in this release.
+  type: appworld
+  # Bash script that starts the environment service, resolved relative to the repository.
+  launch_script: ${MUSE_REPO_ROOT}/env_service/launch_script/appworld.sh
+  # Optional Conda activation script, where null invokes conda run from PATH or CONDA_EXE.
+  conda_activate_path: null
+  # Released environment count that requests a service restart at a safe phase boundary.
+  restart_threshold: 1200
+  # Environment worker/thread limit and fallback for async runtime concurrency.
+  max_workers: 64
+  # Maximum agent-environment interaction steps per trajectory.
+  max_interaction_steps: 30
+# Task sampling and shared VERL worker settings, also required by memory-shared inference.
+training:
+  # Number of tasks submitted per training rollout batch.
+  batch_size: 32
+  # Number of sampled fresh trajectories per training task.
+  rollout_num: 8
+  # Target trajectory count per task group for group-relative training.
+  group_size: 8
+  # AppWorld split supplying oracle training tasks.
+  split: train
+  # Training GPUs per node for building worker pools and batch alignment.
+  n_gpus_per_node: 4
+  # Number of training nodes in the distributed worker world size.
+  nnodes: 1
+  # Reference-model refresh policy, where base retains the original pretrained reference.
+  ref_update_mode: base
+  # AdamW optimizer settings forwarded to VERL.
+  optim:
+    # AdamW learning rate for policy weight updates.
+    lr: 2e-6
+    # AdamW weight decay applied during policy updates.
+    weight_decay: 1e-2
+  # Distributed model parameter, reduction and buffer dtypes.
+  mixed_precision:
+    # Model parameter dtype for FSDP mixed precision.
+    param_dtype: bf16
+    # Gradient collective-reduction dtype.
+    reduce_dtype: fp32
+    # Model buffer dtype for FSDP mixed precision.
+    buffer_dtype: fp32
+  # Actor loss, minibatching, memory and distributed-execution settings forwarded to VERL.
+  actor:
+    # Distributed training strategy, where fsdp2 selects composable fully sharded data parallelism.
+    strategy: fsdp2
+    # PPO passes over each prepared training batch within a fit call.
+    ppo_epochs: 1
+    # Global PPO minibatch size, rounded up when needed to align with the GPU microbatch world size.
+    ppo_mini_batch_size: 8
+    # Trajectories processed per GPU microbatch before gradient accumulation.
+    ppo_micro_batch_size_per_gpu: 1
+    # Remove padding tokens in model forward passes where supported by VERL.
+    use_remove_padding: true
+    # Enable token-budget dynamic batching for actor, reference, and rollout log-probability passes.
+    use_dynamic_bsz: false
+    # Fallback dynamic-batch switch when `use_dynamic_bsz` is absent, otherwise overridden by it.
+    log_prob_use_dynamic_bsz: false
+    # Recompute activations during backward passes to reduce training memory consumption.
+    enable_gradient_checkpointing: true
+    # Allow model-specific Hugging Face code when loading policy and reference models.
+    trust_remote_code: true
+    # Enable shared-memory model loading when supported by the training backend.
+    use_shm: false
+    # Compute token entropy in chunks to reduce temporary logits memory.
+    entropy_from_logits_with_chunking: true
+    # Recompute entropy intermediates during backward passes to reduce memory consumption.
+    entropy_checkpointing: false
+    # Offload actor parameters to CPU between supported training phases.
+    param_offload: false
+    # Offload actor optimizer state to CPU.
+    optimizer_offload: false
+    # Enable VERL FSDP policy offloading for actor and reference workers.
+    offload_policy: false
+    # Prefetch the next FSDP parameter shard during forward execution.
+    forward_prefetch: false
+    # Add reference-policy KL regularization to the actor loss.
+    use_kl_loss: true
+    # VERL estimator for the actor KL regularization term.
+    kl_loss_type: low_var_kl
+    # Actor KL-loss coefficient settings, independent of algorithm reward-side KL.
+    kl_ctrl:
+      # Weight of the actor KL-loss regularizer.
+      kl_coef: 0.001
+    # Maximum gradient norm for optimizer updates.
+    grad_clip: 1.0
+    # Lower PPO importance-ratio clipping width, also serving as the symmetric fallback.
+    clip_ratio: 0.2
+    # Upper PPO importance-ratio clipping width.
+    clip_ratio_high: 0.28
+    # Weight of entropy regularization in the actor loss.
+    entropy_coeff: 0.0
+    # Token-loss reduction rule, where token-mean averages over valid tokens.
+    loss_agg_mode: token-mean
+    # Sequence-parallel group size, where one disables sequence parallelism.
+    ulysses_sequence_parallel_size: 1
+    # Per-GPU token budget for dynamic log-probability computation.
+    log_prob_max_token_len_per_gpu: 32768
+    # Offload saved activations to CPU where the model backend supports it.
+    enable_activation_offload: false
+    # Enable supported fused model kernels through VERL model overrides.
+    use_fused_kernels: false
+  # VERL rollout backend and execution mode, with policy limits inherited from model_runtime.
+  rollout:
+    # VERL rollout backend, where vllm selects the shared vLLM serving workers.
+    name: vllm
+    # VERL rollout execution mode, where async selects asynchronous inference workers.
+    mode: async
+  # Weight transfer mode to inference workers, where memory selects in-memory synchronization.
+  weight_sync_mode: memory
+  # Logging verbosity for training runtime workers.
+  runtime_log_level: WARNING
+  # Keep VERL training state resident during a training phase, requiring in-memory rollout.
+  phase_resident_training: true
+  # Named GPU allocations supplied to VERL resource-pool management.
+  resource_pool:
+    # GPUs allocated per node in the shared actor/reference worker pool.
+    default_pool:
+    - 4
+  # Map VERL worker roles onto named resource pools.
+  # Map VERL worker roles onto named resource pools.
+  mapping:
+    # Resource pool assigned to the combined actor and rollout worker role.
+    actor_rollout: default_pool
+    # Resource pool assigned to the frozen reference model role.
+    ref: default_pool
+  # Deterministic oracle-label availability for limited-supervision experiments.
+  oracle_supervision:
+    # Fraction of oracle training tasks made available for supervised evolution.
+    fraction: 0.1
+    # Seed for selecting the fixed oracle-supervision subset.
+    seed: 24
+    # Seed-task access for exploration, where all_train retains all training environments.
+    exploration_scope: all_train
+# Held-out evaluation task selection and rollout settings.
+evaluation:
+  # Number of evaluation tasks processed per rollout batch.
+  batch_size: 32
+  # Held-out AppWorld split, where test_normal contains the 168 evaluation tasks reported in the paper.
+  split: test_normal
+  # Upper bound on evaluated tasks from the selected split, capped by available tasks.
+  max_tasks: 168
+# Shared policy-model runtime, expanded to agent and VERL runtime aliases.
+model_runtime:
+  # Policy model directory or Hugging Face identifier, with the local model root set by MUSE_MODEL_ROOT.
+  model_path: ${MUSE_MODEL_ROOT}/Qwen3.5-9B
+  # Number of GPUs per policy inference replica.
+  tensor_parallel_size: 2
+  # Fraction of GPU memory reserved by vLLM for each inference worker.
+  gpu_memory_utilization: 0.65
+  # Maximum concurrent sequences scheduled by each inference engine.
+  max_num_seqs: 64
+  # Maximum total sequence length accepted by the shared inference engine, in tokens.
+  max_model_len: 262144
+  # Disable CUDA graph execution and run eager inference when true.
+  enforce_eager: false
+  # Allow VERL to release rollout KV-cache memory between phases.
+  free_cache_engine: true
+  # Maximum tokens processed in one vLLM scheduler batch.
+  max_num_batched_tokens: 16384
+# Agent prompts, decoding temperatures and request token limits.
+agent:
+  # Sampling temperature for training trajectories, while evaluation runs with deterministic temperature zero.
+  training_temperature: 0.9
+  # Sampling temperature for reflection and auxiliary generation requests inheriting this default.
+  reflection_temperature: 0.7
+  # Maximum generated tokens per agent completion.
+  max_tokens: 4096
+  # General inference prompt token budget before request truncation.
+  max_input_tokens: 65536
+  # System instruction for the task-solving agent. Preserve this text when reproducing experiments.
+  base_prompt: 'You are an autonomous AI agent capable of using Python code to solve tasks.
+  
+    CRITICAL INSTRUCTION:
+  
+    At each interaction, you must ONLY generate the Python code for the current step.
+  
+    DO NOT simulate the environment''s output.
+  
+    DO NOT simulate the USER''s response.
+  
+    Stop generating immediately after closing the code block with ```.
+  
+    '
+  # Fallback inference deadline in seconds, which the async runtime may override.
+  inference_timeout: 600
+  # Separate prompt token budget for auxiliary judge requests.
+  judge_max_input_tokens: 196608
+# Experience generation, retrieval, admission and bank maintenance.
+experience:
+  # Embedding model for experience and shared symbolic similarity retrieval.
+  embedding_model: ${MUSE_MODEL_ROOT}/Qwen3-Embedding-0.6B
+  # Cross-encoder/reranker model for refining experience retrieval scores.
+  rerank_model: ${MUSE_MODEL_ROOT}/Qwen3-Reranker-0.6B
+  # Paired verification rollouts assessing candidate experience benefit.
+  verify_repeats: 4
+  # Minimum comparative normalized advantage required to admit an experience candidate.
+  cna_threshold: 0.15
+  # Score-difference tolerance for efficiency-based admission tie breaking.
+  efficiency_tie_threshold: 0.03
+  # Minimum retained experience utility, below which entries become eligible for pruning.
+  utility_threshold: 0
+  # Minimum experience utility required for runtime prompt injection.
+  min_inject_score: 0.0
+  # Negative utility updates required before quarantining an experience.
+  negative_updates_for_quarantine: 2
+  # Maximum retained experience-bank size.
+  max_pool_size: 500
+  # Historical weight in the exponential moving average of experience utility.
+  utility_momentum: 0.5
+  # Maximum trajectories supplied to one experience-generation request.
+  experience_generator_max_traj_num: 4
+  # Lower similarity boundary for experience-bank integration.
+  sim_lower_bound: 0.55
+  # Upper similarity boundary recognizing strongly overlapping experience entries.
+  sim_upper_bound: 0.8
+  # Minimum reranker similarity for retrieved experiences, with spelling retained for runtime compatibility.
+  retrive_rerank_sim_threshold: 0.7
+  # Maximum experiences returned after reranking for symbolic integration.
+  top_k: 4
+  # Number of embedding-retrieval candidates considered before reranking.
+  rough_k: 20
+# Per-trajectory token budgets and symbolic-context integration.
+context_manager:
+  # Maximum accumulated response-token budget for a training trajectory.
+  max_response_length: 24576
+  # Maximum environment-observation token budget during context construction.
+  max_env_len: 2048
+  # Maximum initial prompt-token budget for training trajectories.
+  max_prompt_length: 8192
+  # Dynamically allocate remaining response/context tokens during task execution.
+  dynamic_allocation: true
+  # Retrieve and select experiences, principles and tools for the task prompt.
+  rag_injection:
+    # Write diagnostic records for symbolic asset injection.
+    log_injection: true
+    # Restrict injection logs to anomalous cases when injection logging is enabled.
+    log_injection_anomalies_only: true
+    # Write injection diagnostics only when retrieval produced candidates.
+    log_injection_require_retrieved: true
+    # Maximum principles selected by unified retrieval, separate from the global-policy principle limit.
+    max_principles: 2
+    # Maximum experiences included in the symbolic prompt block.
+    max_experiences: 3
+    # Maximum tools included in the symbolic prompt block.
+    max_tools: 1
+    # Total character budget for retrieved symbolic content.
+    max_rag_chars: 6000
+    # Similarity threshold for removing redundant principle/experience pairs.
+    principle_experience_dedup_threshold: 0.8
+    # Relevance-versus-diversity weight in maximal marginal relevance selection.
+    mmr_lambda: 0.85
+    # Minimum candidate relevance for unified symbolic selection.
+    min_relevance: 0.6
+    # Maximum total symbolic items selected by unified retrieval.
+    max_total_items: 5
+    # Policy for expanding retrieved tools into source code, where top1 expands the top-ranked tool.
+    tool_code_mode: top1
+    # Check selected symbolic assets for cross-item contradictions.
+    consistency_filter_enabled: true
+    # Minimum pairwise similarity before invoking the contradiction detector.
+    consistency_prefilter_min_sim: 0.4
+    # NLI model directory or identifier detecting contradictory symbolic content.
+    consistency_nli_model_name: ${MUSE_MODEL_ROOT}/cross-encoder/nli-deberta-v3-base
+    # Contradiction probability required to mark an asset pair as conflicting.
+    consistency_nli_contradiction_threshold: 0.65
+    # Contribution of asset quality when deciding which conflicting item to retain.
+    consistency_quality_weight: 0.1
+    # Log detected conflicts and the retained symbolic asset.
+    consistency_conflict_log: true
+    # Allocate the symbolic item budget adaptively across asset types.
+    dynamic_allocation:
+      # Enable adaptive allocation across experiences, principles and tools.
+      enabled: true
+      # Total number of symbolic items available to the adaptive allocator.
+      total_budget: 5
+      # Temperature of the adaptive asset-type allocation distribution.
+      temperature: 0.6
+      # Minimum principle quota when eligible principles are available.
+      min_principles: 1
+      # Minimum experience quota when eligible experiences are available.
+      min_experiences: 1
+      # Minimum tool quota when eligible tools are available.
+      min_tools: 1
+      # Minimum principle relevance for adaptive quota allocation.
+      principle_min_relevance: 0.58
+      # Minimum experience relevance for adaptive quota allocation.
+      experience_min_relevance: 0.0
+      # Minimum tool relevance for adaptive quota allocation.
+      tool_min_relevance: 0.45
+    # Control symbolic assets and utility attribution on model-supervised synthetic tasks.
+    synthetic_tasks:
+      # Allow synthetic rollouts to consume existing symbolic assets, with false preventing circular assistance.
+      receive_assets: false
+      # Allow synthetic trajectories to propose new symbolic candidates for later verification.
+      emit_candidates: true
+      # Allow synthetic outcomes to update existing asset utilities when explicitly enabled.
+      contribute_utility: false
+    # Enable symbolic asset retrieval and prompt injection for this experiment.
+    enabled: true
+  # Total training-trajectory token budget, distinct from the maximum sequence length of the inference engine.
+  max_model_len: 32768
+# Evolution routing, progress monitoring and rollback thresholds.
+metacognitive_gating:
+  # Maximum number of recent task outcomes retained for trigger monitoring.
+  window_size: 32
+  # Number of synthetic successful entries initializing the monitoring window.
+  pseudo_init_size: 32
+  # Moving-window success-rate threshold for an online evolution trigger.
+  threshold: 0.6
+  # Minimum success-rate improvement counted as material progress by convergence tracking.
+  delta_threshold: 0.005
+  # Minimum mean-score improvement counted as progress when success rate is tied.
+  score_delta_threshold: 0.005
+  # Consecutive rounds without material progress before convergence stopping.
+  convergence_patience: 3
+  # Success-rate drop relative to the global best that counts as material degradation.
+  degradation_threshold: -0.02
+  # Consecutive degraded rounds allowed before stopping/rolling back to the global best.
+  degradation_tolerance_time: 3
+  # Keep all configured component routes active instead of accepting diagnosis-selected routes.
+  force_enabled_routes: true
+  # Maximum generated tokens for one metacognitive diagnosis response.
+  diagnosis_max_tokens: 4096
+  # Maximum trajectory evidence characters retained per diagnostic case.
+  diagnosis_case_max_chars: 12000
+  # Total character budget for all diagnostic case evidence.
+  diagnosis_total_max_chars: 48000
+  # Enable metacognitive route selection, while false runs the configured evolution components directly.
+  enabled: false
+  # Per-case character budget for exposed symbolic asset evidence.
+  diagnosis_symbolic_max_chars_per_case: 6000
+  # Maximum evidence characters retained for each individual exposed symbolic asset.
+  diagnosis_symbolic_asset_max_chars: 2400
+# Experiment orchestration and enabled evolution components.
+engine:
+  # Engine factory selection, where evolution selects the component-evolver orchestration engine.
+  engine_type: evolution
+  # Rollout orchestration implementation, where async selects the persistent async runtime.
+  rollout_manager: async
+  # Maximum iterations of online orchestration, while evolution_once reads max_evolution_attempts.
+  max_iterations: 8
+  # Root directory for unique experiment logs, snapshots and evaluation records.
+  record_dir: ${MUSE_OUTPUT_ROOT}/records
+  # Maximum training tasks sampled per evolution round, bounded by eligible tasks.
+  max_sampled_task_num: 128
+  # Run a held-out baseline evaluation before the first evolution round.
+  eval_before_evolve: true
+  # Enable generation and verification of experience candidates.
+  evolve_experience: true
+  # Enable principle distillation and verification from eligible experiences.
+  evolve_general_principles: true
+  # Enable reusable tool mining and admission verification.
+  evolve_functional_toolset: true
+  # Enable policy weight updates, while false keeps the policy model fixed.
+  evolve_model: true
+  # Root directory for saved model checkpoints and training snapshots.
+  checkpoint_save_root_dir: ${MUSE_OUTPUT_ROOT}/checkpoints
+  # Select evolution_once for bounded evolution, online for deployment-triggered evolution, or evaluation for one held-out evaluation.
+  run_mode: evolution_once
+  # Maximum evolution rounds in evolution_once mode, with earlier termination allowed upon convergence.
+  max_evolution_attempts: 8
+  # Enable the optional tool-reflection path during evolution when configured.
+  alma_toolset_reflect: false
+  # Explore the full eligible oracle training set.
+  use_all_train_tasks: true
+# Experiment tracking backend and run identity, with credentials supplied through environment variables.
+tracker:
+  # Tracking implementation, such as swanlab or wandb.
+  type: swanlab
+  # Human-readable experiment label, to which the engine appends a unique run identifier.
+  exp_name: oracle10_seed24_symbolic_trainer
+  # Tracking project name grouping experiment runs.
+  project: MUSE-Self-Evolution
+  # Optional tracking workspace or account namespace, where null keeps backend defaults.
+  workspace: null
+  # Optional SwanLab credential, where null reads SWANLAB_API_KEY from the environment.
+  swanlab_api_key: null
+  # Optional Weights & Biases credential, where null reads WANDB_API_KEY from the environment.
+  wandb_api_key: null
+# Async rollout admission limits, environment operations and request deadlines.
+rollout_runtime:
+  # Serialize concurrent access to the same environment task to prevent state interference.
+  env_task_exclusive: true
+  # Maximum live trajectories admitted by the asynchronous rollout scheduler.
+  max_active_trajectories: 64
+  # Maximum concurrent model inference requests across rollout trajectories.
+  max_inflight_requests: 64
+  # Maximum concurrent environment initialization requests.
+  max_inflight_init: 64
+  # Maximum concurrent environment step requests.
+  max_inflight_step: 64
+  # Maximum concurrent environment outcome-evaluation requests.
+  max_inflight_evaluate: 64
+  # Maximum concurrent environment release/cleanup requests.
+  max_inflight_release: 64
+  # Maximum attempts per logical rollout after retryable infrastructure failures.
+  max_attempts: 3
+  # Thread-pool limits for preparing inference prompts.
+  prompt_builder:
+    # Maximum worker threads for prompt construction.
+    max_workers: 64
+    # Maximum queued prompt-construction jobs.
+    max_pending: 64
+  # Per-operation request deadlines in seconds.
+  timeouts:
+    # Environment initialization timeout in seconds.
+    init: 60
+    # Environment action execution timeout in seconds.
+    step: 120
+    # Agent inference timeout in seconds.
+    inference: 600
+    # Outcome-judging timeout in seconds.
+    judge: 300
+    # Environment cleanup timeout in seconds.
+    release: 60
+# Distill reusable principles from admitted experiences and verify their applicability.
+general_principles:
+  # Principle delivery policy, where global_policy maintains a separate small global guidance set.
+  deployment_mode: global_policy
+  # Maximum number of principles retained in the principle bank.
+  max_capacity: 4
+  # Maximum principles exposed concurrently to the task agent.
+  max_active_principles: 2
+  # Minimum task relevance required for a global principle to be exposed.
+  global_min_relevance: 0.32
+  # Maximum characters occupied by the global principle prompt block.
+  max_global_principle_chars: 3000
+  # Judge whether candidate principles actually apply to the current task.
+  runtime_applicability_enabled: true
+  # Minimum applicability confidence for exposing a principle at runtime.
+  runtime_applicability_min_confidence: 0.7
+  # Maximum relevant principles considered before the runtime applicability judge.
+  runtime_applicability_prefilter_top_k: 4
+  # Maximum cached task/principle applicability decisions.
+  runtime_applicability_cache_max_entries: 2048
+  # Minimum experience utility required for principle distillation eligibility.
+  score_threshold: 0.2
+  # Minimum share of historical retrieval counts within the experience bank for distillation eligibility.
+  freq_threshold: 0.02
+  # Similarity threshold for merging or rejecting redundant principles.
+  deduplicate_threshold: 0.68
+  # Admission benefit threshold, where applicable_only verification compares raw mean-score improvement.
+  cna_threshold: 0.05
+  # Principle-generation protocol, where structured requests structured trigger, action, and guard content.
+  distillation_mode: structured
+  # Principle verification protocol, where applicable_only tests applicable training contexts.
+  verification_mode: applicable_only
+  # Maximum tokens generated for a principle distillation response.
+  distill_max_tokens: 1024
+  # Additional attempts to repair malformed principle-generation output.
+  distill_repair_attempts: 1
+  # Additional attempts to repair malformed applicability judgments.
+  applicability_judge_repair_attempts: 1
+  # Maximum training contexts provided to principle distillation.
+  max_distillation_training_contexts: 6
+  # Minimum allowed word count in a distilled principle.
+  hard_min_words: 12
+  # Maximum allowed word count in a distilled principle.
+  hard_max_words: 90
+  # Maximum principle candidates verified in one evolution round.
+  max_verification_candidates_per_iteration: 6
+  # Target number of applicable training tasks for principle verification.
+  applicable_verify_task_num: 8
+  # Repeated rollout comparisons per principle verification task.
+  verify_repeats: 6
+  # Agent sampling temperature during principle verification rollouts.
+  verify_temperature: 0.3
+  # Minimum distinct tasks showing positive principle benefit for admission.
+  min_positive_task_count: 2
+  # Minimum distinct applicable verification tasks required for admission.
+  min_applicable_task_count: 2
+  # Minimum applicable task families required for principle admission.
+  min_applicable_family_count: 1
+  # Allowed success-rate regression on applicable tasks during principle verification.
+  applicable_sr_tolerance: 0.0
+  # Sampling temperature for the principle-applicability judge.
+  applicability_judge_temperature: 0.0
+  # Maximum completion tokens for one applicability judgment.
+  applicability_judge_max_tokens: 256
+  # Disable model thinking for applicability judgments when supported.
+  applicability_judge_disable_thinking: true
+  # Principle internalization checks performed after model-evolution rounds.
+  pruning:
+    # Enable principle internalization checks after model-evolution rounds.
+    enabled: true
+    # Rollout repeats per source task when checking whether the updated model has internalized a principle.
+    n_repeats: 4
+    # Source-task success-rate threshold at or above which related principle utility is decayed.
+    threshold: 0.7
+    # Multiplier applied to principle utility when the updated model passes the internalization check.
+    decay_factor: 0.8
+# Mine, validate, retrieve and maintain reusable executable tools.
+functional_toolset:
+  # Minimum source-pattern success rate for tool mining.
+  min_success_rate: 0.3
+  # Minimum success rate of the local operation sequence required to build a tool.
+  min_local_execution_success_rate: 0.3
+  # Tool construction mode, where deterministic_ast builds code directly from validated AST patterns.
+  source_synthesis_mode: deterministic_ast
+  # Pattern representation, where operation_ir mines dependency-preserving operation graphs.
+  mining_mode: operation_ir
+  # Minimum distinct source tasks supporting a reusable tool pattern.
+  min_cross_task_support: 2
+  # Minimum operation-graph nodes in a candidate tool.
+  min_ir_nodes: 2
+  # Maximum operation-graph nodes in a candidate tool.
+  max_ir_nodes: 5
+  # Fallback minimum IR node count when min_ir_nodes is absent.
+  min_sequence_length: 2
+  # Fallback maximum IR node count when max_ir_nodes is absent.
+  max_sequence_length: 5
+  # Maximum characters allowed in generated tool source code.
+  max_tool_code_chars: 1200
+  # Maximum AST statements allowed in a generated tool function.
+  max_tool_statements: 12
+  # Positive values enable one source-repair attempt on the non-deterministic synthesis path.
+  generation_repair_attempts: 0
+  # Enable progress reporting during tool mining and validation.
+  progress_enabled: true
+  # Number of processed candidates between tool-mining progress messages.
+  progress_log_interval: 10
+  # Expand a selected tool into executable code at call time when supported.
+  expand_on_call: true
+  # Task-aware tool retrieval features and similarity weights.
+  retrieval_profile:
+    # Enable structured tool retrieval profiles in addition to semantic embeddings.
+    enabled: true
+    # Require retrieval profiles to cover the source task queries.
+    require_source_query_coverage: true
+    # Weight of embedding similarity in tool retrieval ranking.
+    semantic_weight: 0.65
+    # Weight of application/entity compatibility in tool retrieval ranking.
+    app_entity_weight: 0.15
+    # Weight of input/output compatibility in tool retrieval ranking.
+    input_output_weight: 0.1
+    # Weight of action/effect compatibility in tool retrieval ranking.
+    effect_weight: 0.1
+  # Require execution against captured fixtures before accepting generated tool code.
+  require_fixture_validation: true
+  # Directory storing the persisted tool bank, with relative paths resolved from the repository.
+  toolset_dir: ./toolsets
+  # Tool-count design hint exposed to optional ALMA reflection as a soft bank-capacity reference.
+  max_tools: 100
+  # Maximum tools returned by tool retrieval before final symbolic selection.
+  retrieve_top_k: 2
+  # Repeated rollout comparisons for tool admission verification.
+  verify_repeats: 4
+  # Raw-score improvement and tie tolerance for tool A/B admission, with execution efficiency breaking ties.
+  cna_threshold: 0.1
+  # Allow zero-outcome source trajectories to supply locally valid tool snippets.
+  include_zero_score_snippets: false
+  # Controls the additive utility step: score += (1 - momentum) * signal, clipped to [-1, 1].
+  utility_momentum: 0.5
+  # Tool utility update rule comparing task-specific score change with the global change.
+  utility_update_mode: task_delta_vs_global_delta
+  # Minimum utility for an admitted tool to be injected into the agent context.
+  min_inject_score: 0.0
+  # Higher injection utility threshold for thin documentation/authentication wrappers.
+  low_value_wrapper_min_inject_score: 0.6
+  # Utility threshold below which frequently invoked tools become pruning candidates.
+  prune_threshold: 0.2
+  # Minimum observed tool invocations before utility-based pruning is allowed.
+  min_usage_for_prune: 3
+  # Similarity design hint exposed to optional ALMA reflection, while standard candidate deduplication checks exact signatures.
+  dedup_similarity_threshold: 0.8
+  # Minimum shared API count when choosing tasks for tool verification.
+  verify_api_min_overlap: 2
+  # Minimum API-set Jaccard similarity for tool verification task matching.
+  verify_api_jaccard_threshold: 0.35
+  # Minimum observed runtime success rate for the tool invocation gate.
+  min_runtime_success_rate: 0
+  # Minimum runtime invocations before applying the success-rate gate.
+  min_runtime_uses_for_gate: 0
+  # Minimum distinct tasks calling an analytical tool before activation.
+  analytical_min_called_tasks: 1
+  # Minimum successful analytical-tool rollout evidence before activation.
+  analytical_min_successful_rollouts: 1
+  # Minimum distinct tasks calling a reference/documentation tool before activation.
+  reference_min_called_tasks: 1
+  # Minimum successful reference-tool rollout evidence before activation.
+  reference_min_successful_rollouts: 1
+  # Minimum distinct tasks calling a state-changing tool before activation.
+  action_min_called_tasks: 2
+  # Minimum successful action-tool rollout evidence before activation.
+  action_min_successful_rollouts: 2
+  # Maximum shadow exposures allowed before resolving the lifecycle state of a candidate tool.
+  max_shadow_exposures: 20
+  # Expose eligible shadow tools when no admitted active tool is available.
+  shadow_fallback_when_no_active: true
+# Optional model weight evolution, omitted for inference or symbolic-only runs.
+model_weight_trainer:
+  # Registered implementation name, where base selects the MUSE model weight trainer.
+  type: base
+  # Training passes requested by the model evolver for each weight-update round.
+  epochs: 2
+  # Old-policy log-probability collection strategy, where precompute_rollout_old caches values before updates.
+  fit_mode: precompute_rollout_old
+  # Target replay proportion when building trajectory groups, where zero disables replay.
+  replay_ratio: 0.1
+  # Maximum retained replay trajectories stored for each task.
+  max_replay_per_task: 4
+  # Fraction of the training batch allocated to replay from tasks outside the current rollout.
+  non_current_replay_ratio: 0.05
+  # Maximum replay trajectories admitted into a current task group.
+  max_current_replay_per_group: 4
+  # Minimum reward spread required for replay to provide a useful group signal.
+  min_replay_score_range: 0.05
+  # Outcome rewards, optional process rewards and GRPO advantage settings.
+  algorithm:
+    # Divide outcome advantages by within-task standard deviation under outcome-only GRPO.
+    norm_adv_by_std_in_grpo: true
+    # Square trajectory outcome scores before combining reward components.
+    outcome_reward_pow_2: true
+    # Apply an interaction-length penalty to the trajectory outcome reward.
+    step_penalty: true
+    # Weight of the normalized interaction-length penalty when step_penalty is enabled.
+    step_penalty_weight: 0.02
+    # Apply reference-policy KL shaping to token rewards, separate from actor KL loss.
+    use_kl_in_reward: false
+    # Minimum group standard deviation for reward/advantage normalization.
+    std_floor: 0
+    # Rescale the process-advantage suffix contribution to a target RMS when enabled.
+    suffix_rms_control: false
+    # Target RMS of the process-advantage contribution when suffix_rms_control is enabled.
+    suffix_rms_target: 1.0
+    # Enable the process-reward contribution alongside trajectory outcome supervision.
+    use_step_reward: true
+    # VERL KL estimator for reward-side shaping when `use_kl_in_reward` is enabled.
+    kl_penalty: kl
+    # Controller settings for reward-side KL shaping when use_kl_in_reward is enabled.
+    kl_ctrl:
+      # Reward-side KL controller type, such as fixed or adaptive.
+      type: fixed
+      # Initial coefficient for reward-side KL shaping.
+      kl_coef: 0.001
+    # Prefix-potential scoring and process-advantage allocation, requiring `use_step_reward`.
+    potential_config:
+      # Select the prefix-potential process scorer for MUSE training.
+      step_reward_calculator: potential
+      # Prefix scoring protocol, where choice_logits computes expectation over six potential bins.
+      potential_method: choice_logits
+      # Maximum number of prefix prompts in each scoring batch.
+      potential_batch_size: 32
+      # Interpret outcome terminal anchors as raw scores or binary success when terminal_anchor is outcome.
+      potential_anchor_mode: score
+      # How the terminal potential is obtained: judged final prefix or observed outcome.
+      potential_terminal_anchor: judge
+      # Treatment of terminal submission steps, where neutral removes a pure submission bonus.
+      potential_submission_delta_policy: neutral
+      # Initial potential value for fixed V0 or previous-score recovery fallback.
+      potential_initial: 0.0
+      # Select a fixed initial potential or judge the empty trajectory prefix.
+      potential_initial_mode: judge
+      # Multiplier applied to the resulting potential-difference step rewards.
+      potential_score_scale: 1.0
+      # Potential surface before differencing, where log applies logarithmic shaping.
+      potential_transform: log
+      # Positive floor stabilizing logarithmic and logit potential transforms.
+      potential_transform_eps: 0.01
+      # Maximum characters of each action/observation included in a prefix-scoring prompt.
+      potential_max_step_chars: 3000
+      # Assistant prefix placed immediately before the single potential-bin label.
+      potential_choice_prefill: 'Potential bin: '
+      # Minimum bin probability for the potential expectation calculation.
+      potential_choice_prob_floor: 0.05
+      # Fallback log-probability for a bin absent from the backend response.
+      potential_choice_missing_logprob: -20.0
+      # Temperature applied to bin logits before normalization, distinct from trajectory sampling temperature.
+      potential_choice_logit_temperature: 0.5
+      # Optional redistribution of terminal potential residual, where none preserves plain prefix deltas.
+      potential_terminal_residual_mode: none
+      # Write prefix judge requests, scores and diagnostic metadata to run artifacts.
+      dump_judge_outputs: true
+      # Include trajectory steps in judge diagnostic dumps when dumping is enabled.
+      dump_include_steps: true
+      # Relative weight of the process-advantage contribution to the combined training advantage.
+      alpha: 0.4
+      # Process-credit allocation rule, where potential_suffix accumulates future potential differences.
+      step_reward_scheme: potential_suffix
+      # Normalize process signals across matching task and turn groups, or disable with none.
+      potential_step_normalize: group_turn
+      # Lower bound on the standard deviation in process-step normalization.
+      potential_step_norm_std_floor: 0.0
+      # Token selector for step advantages, where trainable selects loss-bearing response tokens.
+      step_advantage_broadcast_mode: trainable
+      # Enable group normalization in process/outcome advantage integration.
+      do_batch_norm: true
+      # Prefix prompt layout, where cache_friendly places shared context before varying step content.
+      potential_prompt_layout: cache_friendly
+      # Prefix request scheduling strategy, where trajectory_affinity groups prefixes of the same trajectory.
+      potential_scheduling: trajectory_affinity
+      # Maximum simultaneously active trajectories in affinity/wavefront potential scoring.
+      potential_max_active_trajectories: 4
+      # Maximum active prefix sequences admitted by the potential scoring scheduler.
+      potential_max_active_sequences: 64
+      # Maximum prefixes from one trajectory dispatched in each affinity chunk.
+      potential_max_prefixes_per_chunk: 32
+  # Whether to write a disk checkpoint on every model evolution round.
+  checkpoint_every_evolution: false
+  # Minimum oracle-task score for admitting a trajectory to replay.
+  original_replay_min_score: 0.6
+  # Minimum synthetic-task score for admitting a trajectory to replay.
+  synthetic_replay_min_score: 0.9
+  # Global maximum number of trajectories retained in replay storage.
+  max_replay_samples: 2048
+  # Maximum number of distinct tasks retained in replay storage.
+  max_replay_tasks: 512

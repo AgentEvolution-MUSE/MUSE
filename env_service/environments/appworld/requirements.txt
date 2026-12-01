@@ -1,0 +1,7 @@
+appworld
+ray==2.53.0
+fastapi
+uvicorn
+uuid
+Jinja2
+click==8.1.7

@@ -1,0 +1,360 @@
+# MUSE paper experiment profile. See config/README.md for profile descriptions.
+# Shared hardware target: H200. Set MUSE_MODEL_ROOT and MUSE_OUTPUT_ROOT for this installation.
+# AppWorld service startup, concurrency and interaction limits.
+env:
+  # Local AppWorld service port, which must be distinct across concurrent experiments.
+  port: 8131
+  # Environment adapter and default launcher name, set to appworld in this release.
+  type: appworld
+  # Bash script that starts the environment service, resolved relative to the repository.
+  launch_script: ${MUSE_REPO_ROOT}/env_service/launch_script/appworld.sh
+  # Optional Conda activation script, where null invokes conda run from PATH or CONDA_EXE.
+  conda_activate_path: null
+  # Released environment count that requests a service restart at a safe phase boundary.
+  restart_threshold: 1200
+  # Environment worker/thread limit and fallback for async runtime concurrency.
+  max_workers: 64
+  # Maximum agent-environment interaction steps per trajectory.
+  max_interaction_steps: 30
+# Task sampling and shared VERL worker settings, also required by memory-shared inference.
+training:
+  # Number of tasks submitted per training rollout batch.
+  batch_size: 32
+  # Number of sampled fresh trajectories per training task.
+  rollout_num: 8
+  # Target trajectory count per task group for group-relative training.
+  group_size: 8
+  # AppWorld split supplying oracle training tasks.
+  split: train
+  # Training GPUs per node for building worker pools and batch alignment.
+  n_gpus_per_node: 4
+  # Number of training nodes in the distributed worker world size.
+  nnodes: 1
+  # Reference-model refresh policy, where base retains the original pretrained reference.
+  ref_update_mode: base
+  # AdamW optimizer settings forwarded to VERL.
+  optim:
+    # AdamW learning rate for policy weight updates.
+    lr: 2e-6
+    # AdamW weight decay applied during policy updates.
+    weight_decay: 1e-2
+  # Distributed model parameter, reduction and buffer dtypes.
+  mixed_precision:
+    # Model parameter dtype for FSDP mixed precision.
+    param_dtype: bf16
+    # Gradient collective-reduction dtype.
+    reduce_dtype: fp32
+    # Model buffer dtype for FSDP mixed precision.
+    buffer_dtype: fp32
+  # Actor loss, minibatching, memory and distributed-execution settings forwarded to VERL.
+  actor:
+    # Distributed training strategy, where fsdp2 selects composable fully sharded data parallelism.
+    strategy: fsdp2
+    # PPO passes over each prepared training batch within a fit call.
+    ppo_epochs: 1
+    # Global PPO minibatch size, rounded up when needed to align with the GPU microbatch world size.
+    ppo_mini_batch_size: 8
+    # Trajectories processed per GPU microbatch before gradient accumulation.
+    ppo_micro_batch_size_per_gpu: 1
+    # Remove padding tokens in model forward passes where supported by VERL.
+    use_remove_padding: true
+    # Enable token-budget dynamic batching for actor, reference, and rollout log-probability passes.
+    use_dynamic_bsz: false
+    # Fallback dynamic-batch switch when `use_dynamic_bsz` is absent, otherwise overridden by it.
+    log_prob_use_dynamic_bsz: false
+    # Recompute activations during backward passes to reduce training memory consumption.
+    enable_gradient_checkpointing: true
+    # Allow model-specific Hugging Face code when loading policy and reference models.
+    trust_remote_code: true
+    # Enable shared-memory model loading when supported by the training backend.
+    use_shm: false
+    # Compute token entropy in chunks to reduce temporary logits memory.
+    entropy_from_logits_with_chunking: true
+    # Recompute entropy intermediates during backward passes to reduce memory consumption.
+    entropy_checkpointing: false
+    # Offload actor parameters to CPU between supported training phases.
+    param_offload: false
+    # Offload actor optimizer state to CPU.
+    optimizer_offload: false
+    # Enable VERL FSDP policy offloading for actor and reference workers.
+    offload_policy: false
+    # Prefetch the next FSDP parameter shard during forward execution.
+    forward_prefetch: false
+    # Add reference-policy KL regularization to the actor loss.
+    use_kl_loss: true
+    # VERL estimator for the actor KL regularization term.
+    kl_loss_type: low_var_kl
+    # Actor KL-loss coefficient settings, independent of algorithm reward-side KL.
+    kl_ctrl:
+      # Weight of the actor KL-loss regularizer.
+      kl_coef: 0.001
+    # Maximum gradient norm for optimizer updates.
+    grad_clip: 1.0
+    # Lower PPO importance-ratio clipping width, also serving as the symmetric fallback.
+    clip_ratio: 0.2
+    # Upper PPO importance-ratio clipping width.
+    clip_ratio_high: 0.2
+    # Weight of entropy regularization in the actor loss.
+    entropy_coeff: 0.0
+    # Token-loss reduction rule, where token-mean averages over valid tokens.
+    loss_agg_mode: token-mean
+    # Sequence-parallel group size, where one disables sequence parallelism.
+    ulysses_sequence_parallel_size: 1
+    # Per-GPU token budget for dynamic log-probability computation.
+    log_prob_max_token_len_per_gpu: 32768
+    # Offload saved activations to CPU where the model backend supports it.
+    enable_activation_offload: false
+    # Enable supported fused model kernels through VERL model overrides.
+    use_fused_kernels: false
+  # VERL rollout backend and execution mode, with policy limits inherited from model_runtime.
+  rollout:
+    # VERL rollout backend, where vllm selects the shared vLLM serving workers.
+    name: vllm
+    # VERL rollout execution mode, where async selects asynchronous inference workers.
+    mode: async
+  # Weight transfer mode to inference workers, where memory selects in-memory synchronization.
+  weight_sync_mode: memory
+  # Logging verbosity for training runtime workers.
+  runtime_log_level: WARNING
+  # Keep VERL training state resident during a training phase, requiring in-memory rollout.
+  phase_resident_training: true
+  # Named GPU allocations supplied to VERL resource-pool management.
+  resource_pool:
+    # GPUs allocated per node in the shared actor/reference worker pool.
+    default_pool:
+    - 4
+  # Map VERL worker roles onto named resource pools.
+  # Map VERL worker roles onto named resource pools.
+  mapping:
+    # Resource pool assigned to the combined actor and rollout worker role.
+    actor_rollout: default_pool
+    # Resource pool assigned to the frozen reference model role.
+    ref: default_pool
+# Optional model weight evolution, omitted for inference or symbolic-only runs.
+model_weight_trainer:
+  # Registered implementation name, where base selects the MUSE model weight trainer.
+  type: base
+  # Training passes requested by the model evolver for each weight-update round.
+  epochs: 2
+  # Old-policy log-probability collection strategy, where precompute_rollout_old caches values before updates.
+  fit_mode: precompute_rollout_old
+  # Target replay proportion when building trajectory groups, where zero disables replay.
+  replay_ratio: 0
+  # Maximum retained replay trajectories stored for each task.
+  max_replay_per_task: 0
+  # Fraction of the training batch allocated to replay from tasks outside the current rollout.
+  non_current_replay_ratio: 0
+  # Maximum replay trajectories admitted into a current task group.
+  max_current_replay_per_group: 0
+  # Minimum reward spread required for replay to provide a useful group signal.
+  min_replay_score_range: 0
+  # Outcome rewards, optional process rewards and GRPO advantage settings.
+  algorithm:
+    # Divide outcome advantages by within-task standard deviation under outcome-only GRPO.
+    norm_adv_by_std_in_grpo: true
+    # Square trajectory outcome scores before combining reward components.
+    outcome_reward_pow_2: false
+    # Apply an interaction-length penalty to the trajectory outcome reward.
+    step_penalty: false
+    # Weight of the normalized interaction-length penalty when step_penalty is enabled.
+    step_penalty_weight: 0
+    # Apply reference-policy KL shaping to token rewards, separate from actor KL loss.
+    use_kl_in_reward: false
+    # Minimum group standard deviation for reward/advantage normalization.
+    std_floor: 0
+    # Rescale the process-advantage suffix contribution to a target RMS when enabled.
+    suffix_rms_control: false
+    # Target RMS of the process-advantage contribution when suffix_rms_control is enabled.
+    suffix_rms_target: 1.0
+    # Enable the process-reward contribution alongside trajectory outcome supervision.
+    use_step_reward: false
+    # VERL KL estimator for reward-side shaping when `use_kl_in_reward` is enabled.
+    kl_penalty: kl
+    # Controller settings for reward-side KL shaping when use_kl_in_reward is enabled.
+    kl_ctrl:
+      # Reward-side KL controller type, such as fixed or adaptive.
+      type: fixed
+      # Initial coefficient for reward-side KL shaping.
+      kl_coef: 0.001
+  # Whether to write a disk checkpoint on every model evolution round.
+  checkpoint_every_evolution: true
+  # Minimum oracle-task score for admitting a trajectory to replay.
+  original_replay_min_score: 0
+  # Minimum synthetic-task score for admitting a trajectory to replay.
+  synthetic_replay_min_score: 0
+  # Global maximum number of trajectories retained in replay storage.
+  max_replay_samples: 0
+  # Maximum number of distinct tasks retained in replay storage.
+  max_replay_tasks: 0
+# Held-out evaluation task selection and rollout settings.
+evaluation:
+  # Number of evaluation tasks processed per rollout batch.
+  batch_size: 32
+  # Held-out AppWorld split, where test_normal contains the 168 evaluation tasks reported in the paper.
+  split: test_normal
+  # Upper bound on evaluated tasks from the selected split, capped by available tasks.
+  max_tasks: 168
+# Shared policy-model runtime, expanded to agent and VERL runtime aliases.
+model_runtime:
+  # Policy model directory or Hugging Face identifier, with the local model root set by MUSE_MODEL_ROOT.
+  model_path: ${MUSE_MODEL_ROOT}/Qwen3.5-9B
+  # Number of GPUs per policy inference replica.
+  tensor_parallel_size: 2
+  # Fraction of GPU memory reserved by vLLM for each inference worker.
+  gpu_memory_utilization: 0.65
+  # Maximum concurrent sequences scheduled by each inference engine.
+  max_num_seqs: 64
+  # Maximum total sequence length accepted by the shared inference engine, in tokens.
+  max_model_len: 262144
+  # Disable CUDA graph execution and run eager inference when true.
+  enforce_eager: false
+  # Allow VERL to release rollout KV-cache memory between phases.
+  free_cache_engine: true
+  # Maximum tokens processed in one vLLM scheduler batch.
+  max_num_batched_tokens: 16384
+# Agent prompts, decoding temperatures and request token limits.
+agent:
+  # Sampling temperature for training trajectories, while evaluation runs with deterministic temperature zero.
+  training_temperature: 0.9
+  # Sampling temperature for reflection and auxiliary generation requests inheriting this default.
+  reflection_temperature: 0.7
+  # Maximum generated tokens per agent completion.
+  max_tokens: 4096
+  # General inference prompt token budget before request truncation.
+  max_input_tokens: 65536
+  # System instruction for the task-solving agent. Preserve this text when reproducing experiments.
+  base_prompt: 'You are an autonomous AI agent capable of using Python code to solve tasks.
+  
+    CRITICAL INSTRUCTION:
+  
+    At each interaction, you must ONLY generate the Python code for the current step.
+  
+    DO NOT simulate the environment''s output.
+  
+    DO NOT simulate the USER''s response.
+  
+    Stop generating immediately after closing the code block with ```.
+  
+    '
+  # Fallback inference deadline in seconds, which the async runtime may override.
+  inference_timeout: 600
+  # Separate prompt token budget for auxiliary judge requests.
+  judge_max_input_tokens: 196608
+# Per-trajectory token budgets and symbolic-context integration.
+context_manager:
+  # Maximum accumulated response-token budget for a training trajectory.
+  max_response_length: 24576
+  # Maximum environment-observation token budget during context construction.
+  max_env_len: 2048
+  # Maximum initial prompt-token budget for training trajectories.
+  max_prompt_length: 8192
+  # Dynamically allocate remaining response/context tokens during task execution.
+  dynamic_allocation: true
+  # Total training-trajectory token budget, distinct from the maximum sequence length of the inference engine.
+  max_model_len: 32768
+# Evolution routing, progress monitoring and rollback thresholds.
+metacognitive_gating:
+  # Maximum number of recent task outcomes retained for trigger monitoring.
+  window_size: 32
+  # Number of synthetic successful entries initializing the monitoring window.
+  pseudo_init_size: 32
+  # Moving-window success-rate threshold for an online evolution trigger.
+  threshold: 0.6
+  # Minimum success-rate improvement counted as material progress by convergence tracking.
+  delta_threshold: 0.005
+  # Minimum mean-score improvement counted as progress when success rate is tied.
+  score_delta_threshold: 0.005
+  # Consecutive rounds without material progress before convergence stopping.
+  convergence_patience: 3
+  # Success-rate drop relative to the global best that counts as material degradation.
+  degradation_threshold: -0.02
+  # Consecutive degraded rounds allowed before stopping/rolling back to the global best.
+  degradation_tolerance_time: 3
+  # Keep all configured component routes active instead of accepting diagnosis-selected routes.
+  force_enabled_routes: true
+  # Maximum generated tokens for one metacognitive diagnosis response.
+  diagnosis_max_tokens: 4096
+  # Maximum trajectory evidence characters retained per diagnostic case.
+  diagnosis_case_max_chars: 12000
+  # Total character budget for all diagnostic case evidence.
+  diagnosis_total_max_chars: 48000
+  # Enable metacognitive route selection, while false runs the configured evolution components directly.
+  enabled: false
+# Experiment orchestration and enabled evolution components.
+engine:
+  # Engine factory selection, where evolution selects the component-evolver orchestration engine.
+  engine_type: evolution
+  # Rollout orchestration implementation, where async selects the persistent async runtime.
+  rollout_manager: async
+  # Maximum iterations of online orchestration, while evolution_once reads max_evolution_attempts.
+  max_iterations: 8
+  # Root directory for unique experiment logs, snapshots and evaluation records.
+  record_dir: ${MUSE_OUTPUT_ROOT}/records
+  # Maximum training tasks sampled per evolution round, bounded by eligible tasks.
+  max_sampled_task_num: 90
+  # Run a held-out baseline evaluation before the first evolution round.
+  eval_before_evolve: true
+  # Enable generation and verification of experience candidates.
+  evolve_experience: false
+  # Enable principle distillation and verification from eligible experiences.
+  evolve_general_principles: false
+  # Enable reusable tool mining and admission verification.
+  evolve_functional_toolset: false
+  # Enable policy weight updates, while false keeps the policy model fixed.
+  evolve_model: true
+  # Root directory for saved model checkpoints and training snapshots.
+  checkpoint_save_root_dir: ${MUSE_OUTPUT_ROOT}/checkpoints
+  # Select evolution_once for bounded evolution, online for deployment-triggered evolution, or evaluation for one held-out evaluation.
+  run_mode: evolution_once
+  # Maximum evolution rounds in evolution_once mode, with earlier termination allowed upon convergence.
+  max_evolution_attempts: 8
+  # Enable the optional tool-reflection path during evolution when configured.
+  alma_toolset_reflect: false
+# Experiment tracking backend and run identity, with credentials supplied through environment variables.
+tracker:
+  # Tracking implementation, such as swanlab or wandb.
+  type: swanlab
+  # Optional tracking workspace or account namespace, where null keeps backend defaults.
+  workspace: null
+  # Human-readable experiment label, to which the engine appends a unique run identifier.
+  exp_name: Qwen3.5-9B_MUSE_Vanilla_GRPO
+  # Optional SwanLab credential, where null reads SWANLAB_API_KEY from the environment.
+  swanlab_api_key: null
+  # Optional Weights & Biases credential, where null reads WANDB_API_KEY from the environment.
+  wandb_api_key: null
+# Async rollout admission limits, environment operations and request deadlines.
+rollout_runtime:
+  # Serialize concurrent access to the same environment task to prevent state interference.
+  env_task_exclusive: true
+  # Maximum live trajectories admitted by the asynchronous rollout scheduler.
+  max_active_trajectories: 64
+  # Maximum concurrent model inference requests across rollout trajectories.
+  max_inflight_requests: 64
+  # Maximum concurrent environment initialization requests.
+  max_inflight_init: 64
+  # Maximum concurrent environment step requests.
+  max_inflight_step: 64
+  # Maximum concurrent environment outcome-evaluation requests.
+  max_inflight_evaluate: 64
+  # Maximum concurrent environment release/cleanup requests.
+  max_inflight_release: 64
+  # Maximum attempts per logical rollout after retryable infrastructure failures.
+  max_attempts: 3
+  # Thread-pool limits for preparing inference prompts.
+  prompt_builder:
+    # Maximum worker threads for prompt construction.
+    max_workers: 64
+    # Maximum queued prompt-construction jobs.
+    max_pending: 64
+  # Per-operation request deadlines in seconds.
+  timeouts:
+    # Environment initialization timeout in seconds.
+    init: 60
+    # Environment action execution timeout in seconds.
+    step: 120
+    # Agent inference timeout in seconds.
+    inference: 600
+    # Outcome-judging timeout in seconds.
+    judge: 300
+    # Environment cleanup timeout in seconds.
+    release: 60

@@ -1,0 +1,4 @@
+interface:
+  display_name: "MUSE Development"
+  short_description: "Extend MUSE strategies while preserving runtime contracts"
+  default_prompt: "Use $muse-development to develop a new evolution strategy in this MUSE checkout while preserving the reference implementation."
