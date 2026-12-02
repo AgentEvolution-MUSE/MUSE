@@ -17,7 +17,7 @@
   <a href="https://github.com/AgentEvolution-MUSE/MUSE"><img src="https://img.shields.io/github/stars/AgentEvolution-MUSE/MUSE?style=social" alt="GitHub Stars"></a>
 </p>
 
-https://github.com/user-attachments/assets/39a4cf9b-ec32-4279-9215-7ae0f3f632fc
+https://github.com/user-attachments/assets/0e35877a-8b19-41c8-a73c-3253db9b05ae
 
 **MUSE**（Metacognitive Unison Self-Evolution，元认知协同自进化）是面向第四阶段（元认知自进化）能力构建的研究原型。系统持续监测交互历史、诊断能力短板、构造补充监督信号，并在多轮进化中协同更新模型权重、经验、通用原则与功能工具。
 
