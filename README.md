@@ -17,6 +17,8 @@
   <a href="https://github.com/AgentEvolution-MUSE/MUSE"><img src="https://img.shields.io/github/stars/AgentEvolution-MUSE/MUSE?style=social" alt="GitHub Stars"></a>
 </p>
 
+https://github.com/user-attachments/assets/39a4cf9b-ec32-4279-9215-7ae0f3f632fc
+
 **MUSE** (Metacognitive Unison Self-Evolution) is a prototype targeting Stage-4 capabilities of metacognitive self-evolution. It monitors interaction history, diagnoses capability gaps, constructs supplementary supervision, and coordinates updates to model weights, experiences, principles, and tools across successive evolution rounds.
 
 The accompanying [paper](https://arxiv.org/abs/2611.38731) formalizes agent evolution through a six-component evolutionary strategy and a five-stage spectrum. This release implements the MUSE prototype on [APPWorld](https://github.com/StonyBrookNLP/appworld), evaluating Qwen3.5-9B for the full pipeline and Qwen3.5-27B for fixed-weight symbolic comparisons, while providing modular plugin extension points for developing new evolution strategies.
